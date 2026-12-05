@@ -1,0 +1,287 @@
+# ==================================================
+#  Arquivo yaml para configuração do controle de agua
+# ==================================================
+esphome:
+  name: controle-caixa-agua
+  friendly_name: Controle Caixa de Agua
+
+  on_boot:
+    priority: -100
+    then:
+      - switch.turn_off: rele_bomba
+
+  area: Abrigo Caixa Dagua
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+logger:
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret controle_caixa_agua__encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+
+  ap:
+    ssid: "Controle Caixa Agua"
+    password: !secret fallback_password
+
+  use_address: 192.168.1.4
+captive_portal:
+
+# ==========================================
+# VARIAVEIS INTERNAS
+# ==========================================
+
+globals:
+  - id: instante_partida
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  - id: instante_parada
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  - id: falha_bloqueada
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+
+# ==========================================
+# RELE DE ACIONAMENTO
+# ==========================================
+
+switch:
+  - platform: gpio
+    id: rele_bomba
+    internal: true
+
+    pin:
+      number: GPIO23
+      inverted: true
+
+    restore_mode: ALWAYS_OFF
+
+    on_turn_on:
+      - lambda: |-
+          id(instante_partida) = millis();
+
+    on_turn_off:
+      - lambda: |-
+          id(instante_parada) = millis();
+
+# ==========================================
+# SENSORES DE NIVEL
+# ==========================================
+
+binary_sensor:
+  - platform: gpio
+    name: "Caixa Nivel Minimo"
+    id: boia_minima
+
+    pin:
+      number: GPIO18
+      mode: INPUT_PULLUP
+      inverted: true
+
+    filters:
+      - delayed_on_off: 300ms
+
+  - platform: gpio
+    name: "Caixa Nivel Maximo"
+    id: boia_maxima
+
+    pin:
+      number: GPIO19
+      mode: INPUT_PULLUP
+      inverted: true
+
+    filters:
+      - delayed_on_off: 300ms
+
+  - platform: gpio
+    name: "Cisterna Agua Disponivel"
+    id: boia_cisterna
+
+    pin:
+      number: GPIO21
+      mode: INPUT_PULLUP
+      inverted: true
+
+    filters:
+      - delayed_on: 5s
+      - delayed_off: 100ms
+
+  - platform: template
+    name: "Bomba Acionada"
+    device_class: running
+    lambda: |-
+      return id(rele_bomba).state;
+
+  - platform: template
+    name: "Falha de Abastecimento"
+    device_class: problem
+    lambda: |-
+      return id(falha_bloqueada);
+
+  - platform: template
+    name: "Cisterna Nivel Baixo"
+    device_class: problem
+    lambda: |-
+      if (!id(boia_cisterna).has_state())
+        return {};
+      return !id(boia_cisterna).state;
+
+  - platform: status
+    name: "ESP32 Online"
+
+# ==========================================
+# LOGICA AUTOMATICA
+# ==========================================
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          const uint32_t agora = millis();
+
+          const uint32_t TEMPO_MAXIMO =
+              60UL * 60UL * 1000UL;
+
+          const uint32_t INTERVALO_MINIMO =
+              30UL * 1000UL;
+
+          // Aguarda inicializacao das boias.
+          if (!id(boia_minima).has_state() ||
+              !id(boia_maxima).has_state() ||
+              !id(boia_cisterna).has_state()) {
+            if (id(rele_bomba).state)
+              id(rele_bomba).turn_off();
+            return;
+          }
+
+          bool minimo = id(boia_minima).state;
+          bool maximo = id(boia_maxima).state;
+          bool cisterna = id(boia_cisterna).state;
+          bool bomba = id(rele_bomba).state;
+
+          // Incoerencia entre as boias.
+          if (maximo && !minimo) {
+            if (!id(falha_bloqueada)) {
+              ESP_LOGE("bomba", "Boias incoerentes");
+              id(falha_bloqueada) = true;
+            }
+          }
+
+          // Protecao por tempo de funcionamento.
+          if (bomba &&
+              agora - id(instante_partida) >=
+              TEMPO_MAXIMO) {
+
+            ESP_LOGE("bomba", "Tempo maximo excedido");
+            id(falha_bloqueada) = true;
+          }
+
+          // Condicoes prioritarias de desligamento.
+          if (!cisterna ||
+              maximo ||
+              id(falha_bloqueada)) {
+
+            if (bomba) {
+              id(rele_bomba).turn_off();
+              ESP_LOGI("bomba", "Bomba desligada");
+            }
+            return;
+          }
+
+          // Retencao: se estiver ligada, continua.
+          if (bomba) {
+            return;
+          }
+
+          // Protecao contra partidas consecutivas.
+          if (agora - id(instante_parada) <
+              INTERVALO_MINIMO) {
+            return;
+          }
+
+          // Solicita abastecimento abaixo do minimo.
+          if (!minimo && cisterna && !maximo) {
+            id(rele_bomba).turn_on();
+            ESP_LOGI("bomba", "Abastecimento iniciado");
+          }
+
+# ==========================================
+# SENSORES ADICIONAIS
+# ==========================================
+
+sensor:
+  - platform: wifi_signal
+    name: "Sinal WiFi"
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Tempo Online"
+    update_interval: 60s
+
+  - platform: template
+    name: "Tempo Bombeamento"
+    id: tempo_bombeamento
+    unit_of_measurement: "min"
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      if (!id(rele_bomba).state)
+        return 0.0;
+
+      return (millis() -
+          id(instante_partida)) / 60000.0;
+
+# ==========================================
+# ESTADO TEXTUAL DO SISTEMA
+# ==========================================
+
+text_sensor:
+  - platform: template
+    name: "Estado Abastecimento"
+    update_interval: 1s
+
+    lambda: |-
+      if (!id(boia_minima).has_state() ||
+          !id(boia_maxima).has_state() ||
+          !id(boia_cisterna).has_state())
+        return {"Inicializando"};
+
+      if (id(falha_bloqueada))
+        return {"Falha - sistema bloqueado"};
+
+      if (!id(boia_cisterna).state)
+        return {"Cisterna sem agua"};
+
+      if (id(boia_maxima).state)
+        return {"Caixa cheia"};
+
+      if (id(rele_bomba).state)
+        return {"Abastecendo"};
+
+      if (!id(boia_minima).state)
+        return {"Aguardando partida"};
+
+      return {"Aguardando nivel minimo"};
+web_server:
+  port: 80
+  auth:
+   username: admin
+   password: admin
+
