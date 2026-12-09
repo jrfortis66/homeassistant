@@ -1,0 +1,78 @@
+# Loads default set of integrations. Do not remove.
+default_config:
+
+# Load frontend themes from the themes folder
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+emulated_hue:
+  host_ip: 192.168.68.112
+  listen_port: 80
+  expose_by_default: false
+  entities:
+    input_boolean.rotina_ligar_holofote:
+      hidden: false
+    input_boolean.rotina_desligar_holofotes:
+      hidden: false
+
+mqtt:
+  sensor:
+    - name: "Volume Cisterna"
+      unique_id: "abrigodacaixadagua_volumecisterna"
+      state_topic: "volumecisterna/abrigodacaixadagua/state"
+      unit_of_measurement: "%"
+      device_class: "moisture"
+      expire_after: 600
+
+    - name: "Volume Caixa Cisterna"
+      unique_id: "abrigodacaixadagua_volumecaixacisterna"
+      state_topic: "volumecaixacisterna/abrigodacaixadagua/state"
+      unit_of_measurement: "%"
+      device_class: "moisture"
+      expire_after: 600
+
+    - name: "Volume Caixa"
+      unique_id: "abrigodacaixadagua_volumecaixa"
+      state_topic: "volumecaixa/abrigodacaixadagua/state"
+      unit_of_measurement: "%"
+      device_class: "moisture"
+      expire_after: 600
+
+  binary_sensor:
+    - name: "Boia Cisterna"
+      unique_id: "abrigodacaixadagua_boiacisterna"
+      state_topic: "boiacisterna/abrigodacaixadagua/state"
+      payload_on: "ON"
+      payload_off: "OFF"
+      device_class: "power"
+      expire_after: 600
+
+    - name: "Boia Inferior Caixa"
+      unique_id: "abrigodacaixadagua_boiabaixacaixa"
+      state_topic: "boiabaixacaixa/abrigodacaixadagua/state"
+      payload_on: "ON"
+      payload_off: "OFF"
+      device_class: "power"
+      expire_after: 600
+
+    - name: "Boia Superior Caixa"
+      unique_id: "abrigodacaixadagua_boiaaltacaixa"
+      state_topic: "boiaaltacaixa/abrigodacaixadagua/state"
+      payload_on: "ON"
+      payload_off: "OFF"
+      device_class: "power"
+      expire_after: 600
+
+  switch:
+    - unique_id: "abrigodacaixadagua_chave_liga_desliga"
+      name: "chave_liga_desliga"
+      state_topic: "chave_liga_desliga/switch/abrigodacaixadagua/state"
+      command_topic: "chave_liga_desliga/switch/abrigodacaixadagua/set"
+      payload_on: "ON"
+      payload_off: "OFF"
+      state_on: "ON"
+      state_off: "OFF"
